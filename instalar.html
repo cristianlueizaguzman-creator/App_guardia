@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang='es'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Verificación en terreno</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:16px;background:#f4f5f7}
+button{font-size:16px;padding:10px;border-radius:8px;border:0;background:#1a56db;color:#fff;margin:6px 6px 0 0}
+ul{padding:0}
+li{list-style:none;background:#fff;padding:10px;border-radius:8px;margin-bottom:8px;border-left:6px solid #999}
+li.ok{border-color:#12b76a}
+li.mal{border-color:#d92d20}
+video{width:100%;border-radius:8px}
+</style>
+</head>
+<body>
+<h2>Verificación en terreno</h2>
+<p id='msg'>Esperando GPS...</p>
+<video id='video' hidden playsinline muted></video>
+<ul id='lista'></ul>
+<button id='informe'>Copiar informe</button>
+<script>
+const $ = id => document.getElementById(id);
+const ruta = JSON.parse(localStorage.getItem('ruta') || 'null');
+if (!ruta) { $('msg').textContent = 'No hay ruta. Guárdala primero en planificacion.html.'; throw new Error('sin ruta'); }
+const radio = (ruta.config && ruta.config.RADIO_M) || 10;
+const normal = t => String(t).trim().toLowerCase().normalize('NFD').replace(new RegExp('[' + String.fromCharCode(768) + '-' + String.fromCharCode(879) + ']', 'g'), '');
+let pos = null, flujo = null, res = JSON.parse(localStorage.getItem('verificacion') || '{}');
+function metros(a, b) {
+  const R = 6371000, r = x => x * Math.PI / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function pintar() {
+  $('lista').innerHTML = '';
+  ruta.puntos.forEach(p => {
+    const d = pos ? Math.round(metros(pos, p)) : null, r = res[p.nombre];
+    const li = document.createElement('li');
+    li.className = r ? (r.ok ? 'ok' : 'mal') : '';
+    li.textContent = p.nombre + ' · ' + (d == null ? 'sin GPS' : d + ' m del punto, ' + (d <= radio ? 'dentro' : 'fuera') + ' del radio de ' + radio + ' m')
+      + (r ? ' · Verificado: QR ' + (r.coincide ? 'correcto' : 'NO coincide (' + r.leido + ')') + ', ' + (r.dentro ? 'en el punto' : 'fuera del punto') + ' a ' + r.metros + ' m' : '');
+    const b = document.createElement('button');
+    b.textContent = 'Verificar QR'; b.onclick = () => verificar(p);
+    li.appendChild(b); $('lista').appendChild(li);
+  });
+}
+function anotar(p, texto) {
+  const m = pos ? Math.round(metros(pos, p)) : null, coincide = normal(texto) === normal(p.nombre), dentro = m != null && m <= radio;
+  res[p.nombre] = { ok: coincide && dentro, coincide, dentro, leido: texto, metros: m, hora: new Date().toISOString() };
+  localStorage.setItem('verificacion', JSON.stringify(res)); pintar();
+}
+async function verificar(p) {
+  if (!('BarcodeDetector' in window)) {
+    const t = prompt('Este teléfono no lee QR. Escribe el texto del QR');
+    if (t) anotar(p, t);
+    return;
+  }
+  try { flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  catch (e) { $('msg').textContent = 'No se pudo abrir la cámara.'; return; }
+  const v = $('video'), det = new BarcodeDetector({ formats: ['qr_code'] });
+  v.srcObject = flujo; v.hidden = false; await v.play();
+  const buscar = async () => {
+    if (!flujo) return;
+    const c = await det.detect(v).catch(() => []);
+    if (c.length) { flujo.getTracks().forEach(t => t.stop()); flujo = null; v.hidden = true; return anotar(p, c[0].rawValue); }
+    setTimeout(buscar, 300);
+  };
+  buscar();
+}
+navigator.geolocation.watchPosition(
+  q => { pos = { lat: q.coords.latitude, lon: q.coords.longitude }; $('msg').textContent = 'GPS listo, precisión ' + Math.round(q.coords.accuracy) + ' m'; pintar(); },
+  () => { $('msg').textContent = 'No se pudo tomar el GPS.'; },
+  { enableHighAccuracy: true });
+$('informe').onclick = () => navigator.clipboard.writeText(JSON.stringify(res)).then(() => { $('msg').textContent = 'Informe copiado.'; });
+pintar();
+</script>
+</body>
+</html>
