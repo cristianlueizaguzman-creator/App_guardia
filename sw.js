@@ -1,4 +1,4 @@
-const VERSION = 'rondas-v3';
+const VERSION = 'rondas-v4';
 const ARCHIVOS = ['./', './index.html', './app.js', './manifest.json', './instalar.html'];
 self.addEventListener('install', e => {
   self.skipWaiting();
