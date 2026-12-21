@@ -138,6 +138,30 @@ $ ( 'btnIngreso' ) . onclick = async  ( ) => {
   await registrar('ingreso', { guardia: id, foto: await foto(f), pos, sinGPS: !pos, programado: new Date(base).toISOString(), difMin: dif, ventana: dentro ? 'en ventana' : 'fuera de ventana' });
   aviso(dentro ? (pos ? '' : 'Ingreso guardado sin GPS.') : 'Ingreso fuera de la ventana de media hora.');
   mostrar(2); pintarRondas();
+};$('btnIngreso').onclick = async () => {
+  try {
+    const id = $('idGuardia').value.trim(), f = $('fotoCara').files[0];
+    if (!id || !f) return aviso('Falta el ID del guardia o la foto de cara.');
+    aviso('Tomando ubicación...');
+    const ahora = Date.now(), programado = inicioProgramado(), pos = await posicion();
+    const dif = Math.round((ahora - programado) / 60000);
+    const dentro = Math.abs(dif) <= CONFIG.VENTANA_MIN;
+    const txtDif = dif > 0 ? dif + ' min después del horario' : -dif + ' min antes del horario';
+    let motivo = '', nota = '';
+    if (!dentro) {
+      const op = (prompt('Ingresas fuera de la media hora del turno (' + txtDif + '). ¿Por qué?\n1 = Atraso\n2 = Reemplazo de otro guardia\n3 = Otro\n(Puedes dejarlo vacío)') || '').trim();
+      motivo = { '1': 'atraso', '2': 'reemplazo', '3': 'otro' }[op] || (op ? 'otro' : 'sin motivo');
+      if (op) nota = (prompt('Nota para la central (opcional)') || '').trim();
+    }
+    E = { turno: { guardia: id, base: ahora, ingreso: ahora, programado }, rondas: armarRondas(ahora), actual: null };
+    guardarE();
+    await registrar('ingreso', { guardia: id, foto: await foto(f), pos, sinGPS: !pos, fecha: new Date(ahora).toLocaleDateString('es-CL'), horaReal: hhmm(ahora), programado: new Date(programado).toISOString(), difMin: dif, ventana: dentro ? 'en ventana' : 'fuera de ventana', motivo, nota });
+    if (!dentro) await registrar('alerta', { clase: 'ingreso fuera de horario', urgente: false, guardia: id, detalle: [motivo, nota, txtDif].filter(Boolean).join(' · '), pos });
+    aviso(dentro ? (pos ? '' : 'Ingreso guardado sin GPS.') : 'Ingreso fuera de horario guardado. La central lo verá.');
+    mostrar(2); pintarRondas();
+  } catch (e) {
+    aviso('Error al marcar ingreso: ' + (e && e.message ? e.message : e));
+  }
 };
 
 $('btnIniciar').onclick = async () => {
