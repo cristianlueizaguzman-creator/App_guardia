@@ -13,135 +13,126 @@ const guardar = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const RUTA = leer('ruta', RUTA_EJEMPLO);
 Object.assign(CONFIG, RUTA.config || {});
-const normal = t => String(t).trim().toLowerCase().normalize('NFD').replace(new RegExp('[' + String.fromCharCode(768) + '-' + String.fromCharCode(879) + ']', 'g'), '');
+const normal = t => String(t).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const hhmm = ms => new Date(ms).toTimeString().slice(0, 5);
+const elTitulo = () => $('titulo') || $('título') || document.querySelector('h1') || {};
 function aviso(t) { $('aviso').textContent = t || ''; }
 
 const abrirBD = () => new Promise((ok, mal) => {
-  const  r = indexedDB . abierto ( 'rondas' , 1 ) ;
-  r . onupgradeneeded = ( ) => r . result . createObjectStore ( 'cola' , {  keyPath : 'id'  } ) ;
-  r.onsuccess = ( ) = > ok ( r.result ) ;​​​
-  r.onerror = ( ) = > mal ( r.error ) ;​​​
-} ) ;
- función  asíncrona bd ( modo , fn )  {
-  const  db = await  abrirBD ( ) ;
-  devolver  nueva  Promesa ( ( ok , mal ) => {
-    const  t = db . transaction ( 'cola' , modo ) ;
-    const  q = fn ( t . objectStore ( 'cola' ) ) ;
-    t.oncomplete = ( ) = > ok ( q && q.result ) ;​​​
-    t.onerror = ( ) = > mal ( t.error ) ;​​​
-  } ) ;
+  const r = indexedDB.open('rondas', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('cola', { keyPath: 'id' });
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => mal(r.error);
+});
+async function bd(modo, fn) {
+  const db = await abrirBD();
+  return new Promise((ok, mal) => {
+    const t = db.transaction('cola', modo);
+    const q = fn(t.objectStore('cola'));
+    t.oncomplete = () => ok(q && q.result);
+    t.onerror = () => mal(t.error);
+  });
 }
- registrador de funciones  asíncronas ( tipo , datos ) { 
-  const  reg = Object . assign ( {  id : Date . now ( ) + '-' + Math . random ( ) . toString ( 36 ) . slice ( 2 , 8 ) , tipo , hora : new  Date ( ) . toISOString ( ) , ruta : RUTA . id  } , datos ) ;
-  esperar  bd ( 'readwrite' , s => s . put ( reg ) ) ;
-  sincronizar ( ) ;
+async function registrar(tipo, datos) {
+  const reg = Object.assign({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 8), tipo, hora: new Date().toISOString(), ruta: RUTA.id }, datos);
+  await bd('readwrite', s => s.put(reg));
+  sincronizar();
 }
-let  subiendo = falso ;
- función  asíncrona sincronizar ( )  {
-  si  ( subiendo )  regresar ;
-  const  pend = ( await  bd ( 'readonly' , s => s . getAll ( ) ) ) || [ ] ;
-  $ ( 'título' ) . title = 'Pendientes de subir: ' + pend . longitud ;
-  if  ( ! CONFIG . URL_NUBE || ! navigator . onLine )  return ;
-  subiendo = verdadero ;
-  try  {
-    para  ( const  r  de  pend . sort ( ( a , b ) => a . hora < b . hora ? - 1 : 1 ) )  {
-      const  res = await  fetch ( CONFIG . URL_NUBE , {  method : 'POST' , headers : {  'Content-Type' : 'application/json'  } , body : JSON . stringify ( r )  } ) ;
-      si  ( ! res . ok )  break ;
-      await  bd ( 'readwrite' , s => s . delete ( r . id ) ) ;
+let subiendo = false;
+async function sincronizar() {
+  if (subiendo) return;
+  const pend = (await bd('readonly', s => s.getAll())) || [];
+  elTitulo().title = 'Pendientes de subir: ' + pend.length;
+  if (!CONFIG.URL_NUBE || !navigator.onLine) return;
+  subiendo = true;
+  try {
+    for (const r of pend.sort((a, b) => a.hora < b.hora ? -1 : 1)) {
+      const res = await fetch(CONFIG.URL_NUBE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r) });
+      if (!res.ok) break;
+      await bd('readwrite', s => s.delete(r.id));
     }
-  }  catch  ( e )  { }
-  subiendo = falso ;
+  } catch (e) {}
+  subiendo = false;
 }
-ventana.addEventListener ( ' online ' , sincronizar ) ;
-setInterval ( sincronizar , 30000 ) ;
+window.addEventListener('online', sincronizar);
+setInterval(sincronizar, 30000);
 
-const  posicion = ( ) => new  Promise ( ok => {
-  if  ( ! navigator . geolocation )  return  ok ( null ) ;
-  navegador . geolocalización . obtenerPosiciónActual (
-    p => ok ( {  lat : p . coords . latitude , lon : p . coords . longitude , prec : Math . round ( p . coords . accuracy )  } ) ,
-    ( ) => ok ( null ) , {  enableHighAccuracy : true , timeout : 10000 , maximumAge : 2000  } ) ;
-} ) ;
-función  metros ( a , b )  {
-  const  R = 6371000 , r = x => x * Math . PI / 180 ;
-  const  h = Math.sin ( r ( b.lat - a.lat ) / 2 ) ** 2 + Math.cos ( r ( a.lat ) ) * Math.cos ( r ( b.lat ) ) * Math.sin ( r ( b.lon - a.lon ) / 2 ) ** 2 ;​​​​​​​​​​​​​​​​​​​​
-  devolver  2 * R * Math.asin ( Math.sqrt ( h ) ) ;​​​​
+const posicion = () => new Promise(ok => {
+  if (!navigator.geolocation) return ok(null);
+  navigator.geolocation.getCurrentPosition(
+    p => ok({ lat: p.coords.latitude, lon: p.coords.longitude, prec: Math.round(p.coords.accuracy) }),
+    () => ok(null), { enableHighAccuracy: true, timeout: 10000, maximumAge: 2000 });
+});
+function metros(a, b) {
+  const R = 6371000, r = x => x * Math.PI / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
 }
- función  asíncrona foto ( archivo )  {
-  const  img = await  createImageBitmap ( archivo ) ;
-  const  k = Math.min ( 1 , 800 / Math.max ( img.width , img.height ) ) ;​​​​​​​​
-  const  c = document.createElement ( ' canvas ' ) ;
-  c.ancho = img.ancho * k ; c.alto = img.alto * k ;​​​​​​​​
-  c . getContext ( '2d' ) . drawImage ( img , 0 , 0 , c . width , c . height ) ;
-  return  c . toDataURL ( 'image/jpeg' , 0.6 ) ;
+async function foto(archivo) {
+  const img = await createImageBitmap(archivo);
+  const k = Math.min(1, 800 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = img.width * k; c.height = img.height * k;
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.6);
 }
-dejar  audio ;
-document.addEventListener ( ' pointerdown ' , ( ) = > { audio = audio || new AudioContext ( ) ; } , { once : true } ) ;    
-función  alarma ( texto )  {
-  aviso ( texto ) ;  if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 500]);
+let audio;
+document.addEventListener('pointerdown', () => { audio = audio || new AudioContext(); }, { once: true });
+function alarma(texto) {
+  aviso(texto);
+  if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 500]);
   if (audio) { const o = audio.createOscillator(); o.connect(audio.destination); o.frequency.value = 880; o.start(); o.stop(audio.currentTime + 1); }
 }
-  // app.js - parte 2: turno, ingreso, rondas y salida
-let  E = leer ( 'estado' , {  turno : null , rondas : [ ] , actual : null  } ) ;
-const  guardarE = ( ) => guardar ( 'estado' , E ) ;
-let  avisoIngreso = false ;
 
-funcion  inicioProgramado ( )  {
-  const  c = [ - 1 , 0 ] . map ( d => {  const  x = new  Date ( ) ; x . setDate ( x . getDate ( ) + d ) ; x . setHours ( CONFIG . INICIO_H , 0 , 0 , 0 ) ; return  x . getTime ( ) ; } ) ;
-  return  Math.abs ( Date.now ( ) - c [ 0 ] ) < Math.abs ( Date.now ( ) - c [ 1 ] ) ? c [ 0 ] : c [ 1 ] ;​​​​​​​​
-}
-función  mostrar ( n )  {
-  [ 'p1' , 'p2' , 'p3' ] . forEach ( ( p , i ) => {  $ ( p ) . hidden = i !== n - 1 ; } ) ;
-  $ ( 'título' ) . textContent = [ 'Ingreso al turno' , 'Rondas del turno' , 'Punto de control' ] [ n - 1 ] ;
-}
-función  armarRondas ( base )  {
-  const  dia = new  Date ( base ) . toISOString ( ) . slice ( 0 , 10 ) . replace ( /-/g , '' ) ;
-  return  Array . from ( {  length : CONFIG . RONDAS  } , ( _ , i ) => ( {
-    n : i + 1 , id : RUTA . id + '-' + dia + '-R' + ( i + 1 ) ,
-    hora : base + ( CONFIG . PRIMERA_H + i * CONFIG . CADA_H ) * 3600000 ,
-    inicio : null , fin : null , incompleta : false , avisada : false , atrasoAvisado : false , puntos : [ ]
-  } ) ) ;
-}
-función  estadoRonda ( r )  {
-  const  ahora = Date.now ( ) ;​​
-  si  ( r . fin )  devuelve  r . incompleta ? 'incompleta' : 'aprobada' ;
-  if  ( ahora > r . hora + CONFIG . CADA_H * 3600000 )  return  'incompleta' ;
-  if  ( ! r . inicio && ahora > r . hora + 15 * 60000 )  return  'atrasada' ;
-  volver  r . inicio ? 'en curso' : 'pendiente' ;
-}
-función  pintarRondas ( )  {
-  $ ( 'rondas' ) . HTML interno = '' ;
-  E . rondas . forEach ( r => {
-    const  e = estadoRonda ( r ) , li = documento . crearElemento ( 'li' ) ;
-    li . className = e === 'en curso' ? '' : e ;
-    li . contenido de texto = 'Ronda ' + r . n + ' · ' + hhmm ( r . hora ) + ' · ' + e ;
-    $ ( 'rondas' ) . appendChild ( li ) ;
-  } ) ;
-}
- función  asíncrona cerrarRonda ( r )  {
-  r.fin = Fecha.ahora ( ) ;​​​​
-  r . incompleta = r . puntos . algunos ( p => p . estado === 'rojo' ) ;
-  mi . real = nulo ; guardarE ( ) ;
-  await  registrador ( ' ronda_fin ' , {  rondaId : r.id , guardia : E.turno.guardia , estado : estadoRonda ( r ) } ) ;​​​​ 
-  mostrar ( 2 ) ; pintar Rondas ( ) ;
-}
+// app.js - parte 2: turno, ingreso, rondas y salida
+let E = leer('estado', { turno: null, rondas: [], actual: null });
+const guardarE = () => guardar('estado', E);
+let avisoIngreso = false;
 
-$ ( 'btnIngreso' ) . onclick = async  ( ) => {
-  const  id = $ ( 'idGuardia' ) . value . trim ( ) , f = $ ( 'fotoCara' ) . files [ 0 ] ;
-  if  ( ! id || ! f )  return  aviso ( 'Falta el ID del guardia o la foto de cara.' ) ;
-  aviso ( 'Tomando ubicación...' ) ;
-  const  base = inicioProgramado ( ) , pos = await  posicion ( ) ;
-  const  dif = Math.round ( ( Date.now ( ) - base ) / 60000 ) ;​​​​
-  const dentro = Math.abs(dif) <= CONFIG.VENTANA_MIN;
-  E = { turno: { guardia: id, base, ingreso: Date.now() }, rondas: armarRondas(base), actual: null };
-  guardarE();
-  await registrar('ingreso', { guardia: id, foto: await foto(f), pos, sinGPS: !pos, programado: new Date(base).toISOString(), difMin: dif, ventana: dentro ? 'en ventana' : 'fuera de ventana' });
-  aviso(dentro ? (pos ? '' : 'Ingreso guardado sin GPS.') : 'Ingreso fuera de la ventana de media hora.');
+function inicioProgramado() {
+  const c = [-1, 0].map(d => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(CONFIG.INICIO_H, 0, 0, 0); return x.getTime(); });
+  return Math.abs(Date.now() - c[0]) < Math.abs(Date.now() - c[1]) ? c[0] : c[1];
+}
+function mostrar(n) {
+  ['p1', 'p2', 'p3'].forEach((p, i) => { $(p).hidden = i !== n - 1; });
+  elTitulo().textContent = ['Ingreso al turno', 'Rondas del turno', 'Punto de control'][n - 1];
+}
+function armarRondas(base) {
+  const dia = new Date(base).toISOString().slice(0, 10).replace(/-/g, '');
+  return Array.from({ length: CONFIG.RONDAS }, (_, i) => ({
+    n: i + 1, id: RUTA.id + '-' + dia + '-R' + (i + 1),
+    hora: base + (CONFIG.PRIMERA_H + i * CONFIG.CADA_H) * 3600000,
+    inicio: null, fin: null, incompleta: false, avisada: false, atrasoAvisado: false, puntos: []
+  }));
+}
+function estadoRonda(r) {
+  const ahora = Date.now();
+  if (r.fin) return r.incompleta ? 'incompleta' : 'aprobada';
+  if (ahora > r.hora + CONFIG.CADA_H * 3600000) return 'incompleta';
+  if (!r.inicio && ahora > r.hora + 15 * 60000) return 'atrasada';
+  return r.inicio ? 'en curso' : 'pendiente';
+}
+function pintarRondas() {
+  $('rondas').innerHTML = '';
+  E.rondas.forEach(r => {
+    const e = estadoRonda(r), li = document.createElement('li');
+    li.className = e === 'en curso' ? '' : e;
+    li.textContent = 'Ronda ' + r.n + ' · ' + hhmm(r.hora) + ' · ' + e;
+    $('rondas').appendChild(li);
+  });
+}
+async function cerrarRonda(r) {
+  r.fin = Date.now();
+  r.incompleta = r.puntos.some(p => p.estado === 'rojo');
+  E.actual = null; guardarE();
+  await registrar('ronda_fin', { rondaId: r.id, guardia: E.turno.guardia, estado: estadoRonda(r) });
   mostrar(2); pintarRondas();
-};$('btnIngreso').onclick = async () => {
+}
+
+$('btnIngreso').onclick = async () => {
   try {
     const id = $('idGuardia').value.trim(), f = $('fotoCara').files[0];
-    if (!id || !f) return aviso('Falta el ID del guardia o la foto de cara.');
+    if (!id || !f) { alert('Falta el ID del guardia o la foto de cara.'); return; }
     aviso('Tomando ubicación...');
     const ahora = Date.now(), programado = inicioProgramado(), pos = await posicion();
     const dif = Math.round((ahora - programado) / 60000);
@@ -160,7 +151,7 @@ $ ( 'btnIngreso' ) . onclick = async  ( ) => {
     aviso(dentro ? (pos ? '' : 'Ingreso guardado sin GPS.') : 'Ingreso fuera de horario guardado. La central lo verá.');
     mostrar(2); pintarRondas();
   } catch (e) {
-    aviso('Error al marcar ingreso: ' + (e && e.message ? e.message : e));
+    alert('Error al marcar ingreso: ' + (e && e.message ? e.message : e));
   }
 };
 
@@ -201,7 +192,7 @@ setInterval(() => {
   });
   pintarRondas();
 }, 15000);
-p
+
 // app.js - parte 3: punto de control, QR, SOS y arranque
 let P = null;
 let ref = leer('referencias', {});
@@ -228,9 +219,9 @@ async function medirGPS() {
   const pos = await posicion(), p = P.punto;
   if (!pos) P.gps = { estado: 'sin GPS' };
   else {
-    let o = p.lat != null ? p : ref[p.nombre], est = 'sin referencia', d = null;
-    if (!o) { d = null; }
-    else { d = Math.round(metros(pos, o)); est = d <= CONFIG.RADIO_M ? 'dentro' : 'fuera'; }
+    const o = p.lat != null ? p : ref[p.nombre];
+    let est = 'sin referencia', d = null;
+    if (o) { d = Math.round(metros(pos, o)); est = d <= CONFIG.RADIO_M ? 'dentro' : 'fuera'; }
     P.gps = { estado: est, metros: d, prec: pos.prec, lat: pos.lat, lon: pos.lon };
   }
   pintarEstado();
